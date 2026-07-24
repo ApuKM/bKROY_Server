@@ -127,7 +127,6 @@ async function startServer() {
     app.get("/api/products/featured", async (req, res) => {
       try {
         const result = await productsCollection.find({}).limit(6).toArray();
-
         res.send(result);
       } catch (err) {
         console.error(err);
@@ -287,7 +286,7 @@ async function startServer() {
       }
     });
 
-    await client.db("admin").command({ ping: 1 });
+    // await client.db("admin").command({ ping: 1 });
     console.log("🍃 Successfully connected to MongoDB!");
 
     // Start listening only after DB connection is ready
