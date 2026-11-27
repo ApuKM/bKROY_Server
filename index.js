@@ -34,9 +34,9 @@ async function startServer() {
     const paymentsCollection = db.collection("payments");
     const wishListCollection = db.collection("wishlist");
     const sessionCollection = db.collection("session");
+    const usersCollection = db.collection("user");
 
-
-      // Token related
+    // Token related
     const verifyToken = async (req, res, next) => {
       // console.log("Headers", req.headers);
       const authHeader = req.headers?.authorization;
@@ -65,7 +65,7 @@ async function startServer() {
       next();
     };
 
-       const verifyBuyer = async (req, res, next) => {
+    const verifyBuyer = async (req, res, next) => {
       if (req.user?.role !== "buyer") {
         return res.status(403).send({ message: "Forbidden" });
       }
@@ -143,51 +143,66 @@ async function startServer() {
       res.send(result);
     });
 
-    app.patch("/api/products/:id", verifySeller, verifyToken, async (req, res) => {
-      try {
-        const { id } = req.params;
-        const updatedProduct = req.body;
-        // console.log(updatedProduct)
-        const filter = { _id: new ObjectId(id) };
+    app.patch(
+      "/api/products/:id",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        try {
+          const { id } = req.params;
+          const updatedProduct = req.body;
+          // console.log(updatedProduct)
+          const filter = { _id: new ObjectId(id) };
 
-        const updatedDoc = {
-          $set: {
-            ...updatedProduct,
-            updatedAt: new Date(),
-          },
-        };
+          const updatedDoc = {
+            $set: {
+              ...updatedProduct,
+              updatedAt: new Date(),
+            },
+          };
 
-        const result = await productsCollection.updateOne(filter, updatedDoc);
+          const result = await productsCollection.updateOne(filter, updatedDoc);
+          res.send(result);
+        } catch (error) {
+          console.error("Failed to update product:", error);
+          res.status(500).send({ error: "Internal Server Error" });
+        }
+      },
+    );
+    app.delete(
+      "/api/products/:id",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        try {
+          const { id } = req.params;
+          const result = await productsCollection.deleteOne({
+            _id: new ObjectId(id),
+          });
+          res.send(result);
+        } catch (error) {
+          console.error("Failed to delete product:", error);
+          res.status(500).send({ error: "Internal Server Error" });
+        }
+      },
+    );
+
+    app.get(
+      "/api/products/seller/:sellerId",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        const { sellerId } = req.params;
+
+        const result = await productsCollection
+          .find({ "sellerInfo.userId": sellerId })
+          .toArray();
+
         res.send(result);
-      } catch (error) {
-        console.error("Failed to update product:", error);
-        res.status(500).send({ error: "Internal Server Error" });
-      }
-    });
-    app.delete("/api/products/:id", verifySeller, verifyToken, async (req, res) => {
-      try {
-        const { id } = req.params;
-        const result = await productsCollection.deleteOne({
-          _id: new ObjectId(id),
-        });
-        res.send(result);
-      } catch (error) {
-        console.error("Failed to delete product:", error);
-        res.status(500).send({ error: "Internal Server Error" });
-      }
-    });
+      },
+    );
 
-    app.get("/api/products/seller/:sellerId", verifySeller, verifyToken, async (req, res) => {
-      const { sellerId } = req.params;
-
-      const result = await productsCollection
-        .find({ "sellerInfo.userId": sellerId })
-        .toArray();
-
-      res.send(result);
-    });
-
-    app.post("/api/products", verifySeller, verifyToken, async (req, res) => {
+    app.post("/api/products", verifyToken, verifySeller, async (req, res) => {
       try {
         const product = req.body;
         const newProduct = {
@@ -202,29 +217,41 @@ async function startServer() {
       }
     });
 
-    app.post("/api/products/wishlist", verifyBuyer, verifyToken, async (req, res) => {
-      try {
-        const wish = req.body;
-        const wishWithDate = {
-          ...wish,
-          createdAt: new Date(),
-        };
-        const result = await wishListCollection.insertOne(wishWithDate);
+    app.post(
+      "/api/products/wishlist",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        try {
+          const wish = req.body;
+          const wishWithDate = {
+            ...wish,
+            createdAt: new Date(),
+          };
+          const result = await wishListCollection.insertOne(wishWithDate);
+          res.send(result);
+        } catch (err) {
+          console.error("Error inserting product:", err);
+          res.status(500).send({ error: "Failed to create product" });
+        }
+      },
+    );
+    app.get(
+      "/api/products/wishlist/:buyerId",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        const { buyerId } = req.params;
+        console.log(buyerId);
+        const result = await wishListCollection
+          .find({ "buyer.id": buyerId })
+          .toArray();
         res.send(result);
-      } catch (err) {
-        console.error("Error inserting product:", err);
-        res.status(500).send({ error: "Failed to create product" });
-      }
-    });
-    app.get("/api/products/wishlist/:buyerId", verifyBuyer, verifyToken, async (req, res) => {
-      const { buyerId } = req.params;
-      console.log(buyerId)
-      const result = await wishListCollection.find({ "buyer.id": buyerId }).toArray();
-      res.send(result)
-    });
+      },
+    );
 
     // Order apis
-    app.post("/api/orders", verifyBuyer, verifyToken, async (req, res) => {
+    app.post("/api/orders", verifyToken, verifyBuyer, async (req, res) => {
       try {
         const orderInfo = req.body;
         const orderInfoWithDate = {
@@ -239,41 +266,56 @@ async function startServer() {
       }
     });
 
-    app.get("/api/orders/buyer/:buyerId", verifyBuyer, verifyToken, async (req, res) => {
-      const { buyerId } = req.params;
+    app.get(
+      "/api/orders/buyer/:buyerId",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        const { buyerId } = req.params;
 
-      const result = await ordersCollection
-        .find({ "buyerInfo.userId": buyerId })
-        .toArray();
-      res.send(result);
-    });
-
-    app.delete("/api/orders/:id", verifyBuyer, verifyToken, async (req, res) => {
-      try {
-        const { id } = req.params;
-        // console.log(id)
-        const result = await ordersCollection.deleteOne({
-          _id: new ObjectId(id),
-        });
+        const result = await ordersCollection
+          .find({ "buyerInfo.userId": buyerId })
+          .toArray();
         res.send(result);
-      } catch (error) {
-        console.error("Failed to delete order:", error);
-        res.status(500).send({ error: "Internal Server Error" });
-      }
-    });
+      },
+    );
+
+    app.delete(
+      "/api/orders/:id",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        try {
+          const { id } = req.params;
+          // console.log(id)
+          const result = await ordersCollection.deleteOne({
+            _id: new ObjectId(id),
+          });
+          res.send(result);
+        } catch (error) {
+          console.error("Failed to delete order:", error);
+          res.status(500).send({ error: "Internal Server Error" });
+        }
+      },
+    );
 
     //Payments apis
-    app.post("/api/transactions", verifyBuyer, verifyToken, async (req, res) => {
-      const transactionInfo = req.body;
-      // console.log(transactionInfo)
-      try {
-        const result = await paymentsCollection.insertOne(transactionInfo);
-        res.send(result);
-      } catch (err) {
-        console.error("Error inserting paymentInfo:", err);
-        res.status(500).send({ error: "Failed to create payment" });
-      }
-    });
+    app.post(
+      "/api/transactions",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        const transactionInfo = req.body;
+        // console.log(transactionInfo)
+        try {
+          const result = await paymentsCollection.insertOne(transactionInfo);
+          res.send(result);
+        } catch (err) {
+          console.error("Error inserting paymentInfo:", err);
+          res.status(500).send({ error: "Failed to create payment" });
+        }
+      },
+    );
     app.get("/api/transactions", verifyBuyer, verifyToken, async (req, res) => {
       const { buyerId } = req.query;
       try {
