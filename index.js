@@ -216,9 +216,10 @@ async function startServer() {
         res.status(500).send({ error: "Failed to create product" });
       }
     });
-
+    
+    //WishList apis
     app.post(
-      "/api/products/wishlist",
+      "/api/wish-list",
       verifyToken,
       verifyBuyer,
       async (req, res) => {
@@ -237,18 +238,46 @@ async function startServer() {
       },
     );
     app.get(
-      "/api/products/wishlist/:buyerId",
+      "/api/wish-list/:buyerId",
       verifyToken,
       verifyBuyer,
       async (req, res) => {
         const { buyerId } = req.params;
         console.log(buyerId);
         const result = await wishListCollection
-          .find({ "buyer.id": buyerId })
+          .find({ userId: buyerId })
           .toArray();
         res.send(result);
       },
     );
+
+    // In your Express backend where your wish-list APIs are defined
+app.delete(
+  "/api/wish-list/:productId/:buyerId",
+  verifyToken,
+  verifyBuyer,
+  async (req, res) => {
+    try {
+      const { productId, buyerId } = req.params;
+
+      const result = await wishListCollection.deleteOne({
+        $or: [
+          { _id: productId, userId: buyerId },
+          { productId: productId, userId: buyerId }
+        ]
+      });
+
+      if (result.deletedCount === 0) {
+        return res.status(404).send({ message: "Wishlist item not found" });
+      }
+
+      res.send({ message: "Successfully removed from wishlist", result });
+    } catch (err) {
+      console.error("Error removing wishlist item:", err);
+      res.status(500).send({ error: "Failed to remove product from wishlist" });
+    }
+  }
+);
 
     // Order apis
     app.post("/api/orders", verifyToken, verifyBuyer, async (req, res) => {
