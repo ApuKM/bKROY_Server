@@ -326,6 +326,44 @@ async function startServer() {
       },
     );
 
+    //Profile apis
+    app.get(
+      "/api/buyer/profile",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        try {
+          const userId = req.user._id;
+          // console.log("usedId from profile", userId)
+          const userProfile = await usersCollection.findOne(
+            { _id: userId },
+            {
+              // Projection ensures we only send safe data to the frontend
+              projection: {
+                name: 1,
+                email: 1,
+                image: 1,
+                phone: 1,
+                location: 1,
+                role: 1,
+                createdAt: 1,
+                emailVerified: 1,
+              },
+            },
+          );
+
+          if (!userProfile) {
+            return res.status(404).send({ message: "Profile not found" });
+          }
+
+          res.send(userProfile);
+        } catch (err) {
+          console.error("Error fetching profile:", err);
+          res.status(500).send({ error: "Failed to fetch profile data" });
+        }
+      },
+    );
+
     //Payments apis
     app.post(
       "/api/transactions",
