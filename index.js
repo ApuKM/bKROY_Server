@@ -216,27 +216,24 @@ async function startServer() {
         res.status(500).send({ error: "Failed to create product" });
       }
     });
-    
+
+    //Buyer apis****
     //WishList apis
-    app.post(
-      "/api/wish-list",
-      verifyToken,
-      verifyBuyer,
-      async (req, res) => {
-        try {
-          const wish = req.body;
-          const wishWithDate = {
-            ...wish,
-            createdAt: new Date(),
-          };
-          const result = await wishListCollection.insertOne(wishWithDate);
-          res.send(result);
-        } catch (err) {
-          console.error("Error inserting product:", err);
-          res.status(500).send({ error: "Failed to create product" });
-        }
-      },
-    );
+    app.post("/api/wish-list", verifyToken, verifyBuyer, async (req, res) => {
+      try {
+        const wish = req.body;
+        const wishWithDate = {
+          ...wish,
+          createdAt: new Date(),
+        };
+        const result = await wishListCollection.insertOne(wishWithDate);
+        res.send(result);
+      } catch (err) {
+        console.error("Error inserting product:", err);
+        res.status(500).send({ error: "Failed to create product" });
+      }
+    });
+
     app.get(
       "/api/wish-list/:buyerId",
       verifyToken,
@@ -251,33 +248,34 @@ async function startServer() {
       },
     );
 
-    // In your Express backend where your wish-list APIs are defined
-app.delete(
-  "/api/wish-list/:productId/:buyerId",
-  verifyToken,
-  verifyBuyer,
-  async (req, res) => {
-    try {
-      const { productId, buyerId } = req.params;
+    app.delete(
+      "/api/wish-list/:productId/:buyerId",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        try {
+          const { productId, buyerId } = req.params;
 
-      const result = await wishListCollection.deleteOne({
-        $or: [
-          { _id: productId, userId: buyerId },
-          { productId: productId, userId: buyerId }
-        ]
-      });
+          const result = await wishListCollection.deleteOne({
+            $or: [
+              { _id: productId, userId: buyerId },
+              { productId: productId, userId: buyerId },
+            ],
+          });
 
-      if (result.deletedCount === 0) {
-        return res.status(404).send({ message: "Wishlist item not found" });
-      }
+          if (result.deletedCount === 0) {
+            return res.status(404).send({ message: "Wishlist item not found" });
+          }
 
-      res.send({ message: "Successfully removed from wishlist", result });
-    } catch (err) {
-      console.error("Error removing wishlist item:", err);
-      res.status(500).send({ error: "Failed to remove product from wishlist" });
-    }
-  }
-);
+          res.send({ message: "Successfully removed from wishlist", result });
+        } catch (err) {
+          console.error("Error removing wishlist item:", err);
+          res
+            .status(500)
+            .send({ error: "Failed to remove product from wishlist" });
+        }
+      },
+    );
 
     // Order apis
     app.post("/api/orders", verifyToken, verifyBuyer, async (req, res) => {
@@ -345,7 +343,7 @@ app.delete(
         }
       },
     );
-    app.get("/api/transactions", verifyBuyer, verifyToken, async (req, res) => {
+    app.get("/api/transactions", verifyToken, verifyBuyer, async (req, res) => {
       const { buyerId } = req.query;
       try {
         const result = await paymentsCollection.find({ buyerId }).toArray();
@@ -356,6 +354,67 @@ app.delete(
         res.status(500).send({ error: "Failed to get payments" });
       }
     });
+
+    //Buyer stats
+    app.get(
+      "/api/buyer-stats/:buyerId",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        try {
+          const { buyerId } = req.params;
+
+          // Calculate the date exactly 30 days ago from right now
+          const thirtyDaysAgo = new Date();
+          thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+          // Run all queries concurrently for maximum speed
+          const [totalOrders, totalWishlist, recentPurchases, spentResult] =
+            await Promise.all([
+              // 1. Total Orders
+              ordersCollection.countDocuments({ "buyerInfo.userId": buyerId }),
+
+              // 2. Total Wishlist Items
+              wishListCollection.countDocuments({ userId: buyerId }),
+
+              // 3. Recent Purchases (Orders placed in the last 30 days)
+              // Adjust the date field based on your schema (e.g., createdAt or paymentDate)
+              paymentsCollection.countDocuments({
+                buyerId: buyerId,
+                paymentDate: { $gte: thirtyDaysAgo.toISOString() }, // Using ISO string or Date object depending on how you saved it
+              }),
+
+              // 4. Total Money Spent (Aggregation Pipeline)
+              paymentsCollection
+                .aggregate([
+                  { $match: { buyerId: buyerId, paymentStatus: "Paid" } },
+                  {
+                    $group: {
+                      _id: null,
+                      totalAmount: { $sum: "$paymentAmount" },
+                    },
+                  },
+                ])
+                .toArray(),
+            ]);
+
+          const totalSpent =
+            spentResult.length > 0 ? spentResult[0].totalAmount : 0;
+
+          res.send({
+            totalOrders,
+            totalWishlist,
+            recentPurchases,
+            totalSpent,
+          });
+        } catch (err) {
+          console.error("Error fetching buyer stats:", err);
+          res
+            .status(500)
+            .send({ error: "Failed to fetch dashboard statistics" });
+        }
+      },
+    );
 
     // await client.db("admin").command({ ping: 1 });
     console.log("🍃 Successfully connected to MongoDB!");
