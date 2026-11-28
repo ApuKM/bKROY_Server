@@ -364,6 +364,40 @@ async function startServer() {
       },
     );
 
+    //Edit profile
+    app.put(
+      "/api/buyer/profile",
+      verifyToken,
+      verifyBuyer,
+      async (req, res) => {
+        try {
+          const userId = req.user._id;
+          // Extract only the fields we allow the user to update (ignoring email/role)
+          const { name, phone, location, image } = req.body;
+
+          const updateDoc = {
+            $set: {
+              ...(name && { name }),
+              ...(phone !== undefined && { phone }),
+              ...(location !== undefined && { location }),
+              ...(image !== undefined && { image }),
+              updatedAt: new Date(),
+            },
+          };
+
+          const result = await usersCollection.updateOne(
+            { _id: userId },
+            updateDoc,
+          );
+
+          res.send({ message: "Profile updated successfully", result });
+        } catch (err) {
+          console.error("Error updating profile:", err);
+          res.status(500).send({ error: "Failed to update profile" });
+        }
+      },
+    );
+
     //Payments apis
     app.post(
       "/api/transactions",
