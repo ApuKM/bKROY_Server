@@ -278,6 +278,7 @@ async function startServer() {
     );
 
     // Order apis
+    //Buyer
     app.post("/api/orders", verifyToken, verifyBuyer, async (req, res) => {
       try {
         const orderInfo = req.body;
@@ -322,6 +323,61 @@ async function startServer() {
         } catch (error) {
           console.error("Failed to delete order:", error);
           res.status(500).send({ error: "Internal Server Error" });
+        }
+      },
+    );
+    //Seller
+    app.get(
+      "/api/orders/seller",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        try {
+          const sellerId = req.user._id.toString();
+          // Sort by newest first
+          const result = await ordersCollection
+            .find({ "sellerInfo.userId": sellerId })
+            .sort({ createdAt: -1 })
+            .toArray();
+
+          res.send(result);
+        } catch (err) {
+          console.error("Error fetching seller orders:", err);
+          res.status(500).send({ error: "Failed to fetch orders" });
+        }
+      },
+    );
+    app.patch(
+      "/api/orders/:orderId/status",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        try {
+          const { orderId } = req.params;
+          const { status } = req.body;
+          const sellerId = req.user._id.toString();
+
+          // Ensure the order belongs to this exact seller before updating
+          const result = await ordersCollection.updateOne(
+            { _id: new ObjectId(orderId), "sellerInfo.userId": sellerId },
+            {
+              $set: {
+                orderStatus: status,
+                updatedAt: new Date(),
+              },
+            },
+          );
+
+          if (result.matchedCount === 0) {
+            return res
+              .status(404)
+              .send({ message: "Order not found or unauthorized" });
+          }
+
+          res.send({ message: "Order status updated successfully", result });
+        } catch (err) {
+          console.error("Error updating order status:", err);
+          res.status(500).send({ error: "Failed to update order status" });
         }
       },
     );
