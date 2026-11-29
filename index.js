@@ -35,6 +35,7 @@ async function startServer() {
     const wishListCollection = db.collection("wishlist");
     const sessionCollection = db.collection("session");
     const usersCollection = db.collection("user");
+    const withdrawalsCollection = db.collection("withdrawals");
 
     // Token related
     const verifyToken = async (req, res, next) => {
@@ -610,6 +611,142 @@ async function startServer() {
           res
             .status(500)
             .send({ error: "Failed to fetch dashboard statistics" });
+        }
+      },
+    );
+
+    //Seller withdrawals****
+    // GET: Fetch Withdrawal History
+    app.get(
+      "/api/seller/wallet/withdrawals",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        try {
+          const sellerId = req.user._id.toString();
+          const history = await withdrawalsCollection
+            .find({ sellerId })
+            .sort({ createdAt: -1 })
+            .toArray();
+
+          res.send(history);
+        } catch (err) {
+          res.status(500).send({ error: "Failed to fetch withdrawal history" });
+        }
+      },
+    );
+
+    // GET: Calculate Seller Wallet Statistics
+    app.get(
+      "/api/seller/wallet/stats",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        try {
+          const sellerId = req.user._id.toString();
+
+          // Constants for your fee structure
+          const COMMISSION_RATE = 0.1; // 10% to the platform
+          const SELLER_SHARE = 0.9; // 90% to the seller
+
+          // 1. Calculate Total Earned from Paid Payments
+          const earnedResult = await paymentsCollection
+            .aggregate([
+              {
+                $match: {
+                  sellerId: sellerId,
+                  paymentStatus: "Paid",
+                },
+              },
+              {
+                $group: {
+                  _id: null,
+                  grossSales: {
+                    $sum: "$paymentAmount",
+                  },
+                  netEarned: {
+                    $sum: { $multiply: [Number("paymentAmount"), SELLER_SHARE] },
+                  },
+                  platformFees: {
+                    $sum: { $multiply: [Number("paymentAmount"), COMMISSION_RATE] },
+                  },
+                },
+              },
+            ])
+            .toArray();
+
+          // console.log("EarnedResult", earnedResult);
+
+          // Fallback if the seller has no sales yet
+          const salesStats =
+            earnedResult.length > 0
+              ? earnedResult[0]
+              : { grossSales: 0, netEarned: 0, platformFees: 0 };
+
+          // 2. Calculate Withdrawals (Pending & Completed)
+          const withdrawals = await withdrawalsCollection
+            .find({ sellerId })
+            .toArray();
+
+          let pendingWithdrawals = 0;
+          let completedWithdrawals = 0;
+
+          withdrawals.forEach((withdrawal) => {
+            if (withdrawal.status === "Pending") {
+              pendingWithdrawals += Number(withdrawal.amount || 0);
+            }
+
+            if (withdrawal.status === "Completed") {
+              completedWithdrawals += Number(withdrawal.amount || 0);
+            }
+          });
+
+          // 3. Calculate Available Balance
+          const availableBalance =
+            salesStats.netEarned - completedWithdrawals - pendingWithdrawals;
+
+          res.send({
+            grossSales: salesStats.grossSales,
+            platformFees: salesStats.platformFees,
+            totalEarned: salesStats.netEarned, // This is their actual 90% cut
+            availableBalance,
+            pendingWithdrawals,
+            completedWithdrawals,
+          });
+        } catch (err) {
+          console.error("Error fetching wallet stats:", err);
+
+          res.status(500).send({
+            error: "Failed to fetch wallet stats",
+          });
+        }
+      },
+    );
+
+    // POST: Request a Payout
+    app.post(
+      "/api/seller/wallet/withdraw",
+      verifyToken,
+      verifySeller,
+      async (req, res) => {
+        try {
+          const sellerId = req.user._id.toString();
+          const { amount, method, accountDetails } = req.body;
+
+          const withdrawalRequest = {
+            sellerId,
+            amount: Number(amount),
+            method,
+            accountDetails,
+            status: "Pending",
+            createdAt: new Date(),
+          };
+
+          const result =
+            await withdrawalsCollection.insertOne(withdrawalRequest);
+          res.send({ message: "Withdrawal requested successfully", result });
+        } catch (err) {
+          res.status(500).send({ error: "Failed to request withdrawal" });
         }
       },
     );
