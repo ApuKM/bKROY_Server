@@ -978,6 +978,57 @@ async function startServer() {
         }
       },
     );
+
+    //Manage users
+    // 1. GET: Fetch all users (Buyers, Sellers, Admins)
+    app.get("/api/admin/users", verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        // Optionally remove sensitive fields like passwords before sending to the client
+        const users = await usersCollection
+          .find({}, { projection: { password: 0 } })
+          .sort({ createdAt: -1 })
+          .toArray();
+
+        res.send(users);
+      } catch (err) {
+        res.status(500).send({ error: "Failed to fetch users" });
+      }
+    });
+
+    // 2. PATCH: Update user status (Suspend, Ban, Active)
+    app.patch(
+      "/api/admin/users/:id/status",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const { id } = req.params;
+          const { status } = req.body; // e.g., "active", "suspended", "banned"
+
+          // Security check: Prevent admins from banning themselves
+          if (id === req.user._id.toString()) {
+            return res
+              .status(403)
+              .send({ message: "You cannot change your own status" });
+          }
+
+          const result = await usersCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { status, updatedAt: new Date() } },
+          );
+
+          if (result.matchedCount === 0) {
+            return res.status(404).send({ message: "User not found" });
+          }
+
+          res.send({ message: `User marked as ${status}` });
+        } catch (err) {
+          res.status(500).send({ error: "Failed to update user status" });
+        }
+      },
+    );
+
+    
     // await client.db("admin").command({ ping: 1 });
     console.log("🍃 Successfully connected to MongoDB!");
 
