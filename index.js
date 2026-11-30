@@ -665,10 +665,14 @@ async function startServer() {
                     $sum: "$paymentAmount",
                   },
                   netEarned: {
-                    $sum: { $multiply: [Number("paymentAmount"), SELLER_SHARE] },
+                    $sum: {
+                      $multiply: [Number("paymentAmount"), SELLER_SHARE],
+                    },
                   },
                   platformFees: {
-                    $sum: { $multiply: [Number("paymentAmount"), COMMISSION_RATE] },
+                    $sum: {
+                      $multiply: [Number("paymentAmount"), COMMISSION_RATE],
+                    },
                   },
                 },
               },
@@ -747,6 +751,126 @@ async function startServer() {
           res.send({ message: "Withdrawal requested successfully", result });
         } catch (err) {
           res.status(500).send({ error: "Failed to request withdrawal" });
+        }
+      },
+    );
+
+    //Admin apis***
+
+    // GET: Global Platform Revenue Stats
+    app.get("/api/admin/stats", verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const COMMISSION_RATE = 0.1;
+        const SELLER_SHARE = 0.9;
+
+        // 1: Aggregate ALL transactions across the entire platform
+        const statsResult = await paymentsCollection
+          .aggregate([
+            { $match: { paymentStatus: "Paid" } },
+            {
+              $group: {
+                _id: null,
+                totalGrossVolume: { $sum: "$paymentAmount" },
+                platformRevenue: {
+                  $sum: {
+                    $multiply: [Number("$paymentAmount"), COMMISSION_RATE],
+                  },
+                }, // Platform's 10%
+                totalSellerLiabilities: {
+                  $sum: { $multiply: [Number("$paymentAmount"), SELLER_SHARE] },
+                }, // Sellers' 90%
+              },
+            },
+          ])
+          .toArray();
+
+        const stats =
+          statsResult.length > 0
+            ? statsResult[0]
+            : {
+                totalGrossVolume: 0,
+                platformRevenue: 0,
+                totalSellerLiabilities: 0,
+              };
+
+        res.send(stats);
+      } catch (err) {
+        console.error("Error fetching admin stats:", err);
+        res.status(500).send({ error: "Failed to fetch platform stats" });
+      }
+    });
+
+    // 2. GET: Fetch All Seller Withdrawal Requests
+    app.get(
+      "/api/admin/withdrawals",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          // Sort by Pending first, then by date descending
+          const requests = await withdrawalsCollection
+            .aggregate([
+              {
+                $addFields: {
+                  sortPriority: {
+                    $cond: {
+                      if: { $eq: ["$status", "Pending"] },
+                      then: 1,
+                      else: 2,
+                    },
+                  },
+                },
+              },
+              { $sort: { sortPriority: 1, createdAt: -1 } },
+              { $project: { sortPriority: 0 } }, // Remove the temporary sort field
+            ])
+            .toArray();
+
+          res.send(requests);
+        } catch (err) {
+          console.error("Error fetching withdrawals:", err);
+          res
+            .status(500)
+            .send({ error: "Failed to fetch withdrawal requests" });
+        }
+      },
+    );
+
+    // 3. PATCH: Approve or Reject a Withdrawal
+    app.patch(
+      "/api/admin/withdrawals/:id",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const { id } = req.params;
+          const { status } = req.body; // Should be "Completed" or "Rejected"
+
+          if (!["Completed", "Rejected"].includes(status)) {
+            return res.status(400).send({ message: "Invalid status update" });
+          }
+
+          const result = await withdrawalsCollection.updateOne(
+            { _id: new ObjectId(id) },
+            {
+              $set: {
+                status,
+                processedAt: new Date(),
+                processedBy: req.user.email, // Optional: track which admin approved it
+              },
+            },
+          );
+
+          if (result.matchedCount === 0) {
+            return res
+              .status(404)
+              .send({ message: "Withdrawal request not found" });
+          }
+
+          res.send({ message: `Withdrawal marked as ${status}`, result });
+        } catch (err) {
+          console.error("Error updating withdrawal:", err);
+          res.status(500).send({ error: "Failed to process withdrawal" });
         }
       },
     );
