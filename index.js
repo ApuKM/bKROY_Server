@@ -645,7 +645,6 @@ async function startServer() {
         try {
           const sellerId = req.user._id.toString();
 
-          // Constants for your fee structure
           const COMMISSION_RATE = 0.1; // 10% to the platform
           const SELLER_SHARE = 0.9; // 90% to the seller
 
@@ -666,22 +665,27 @@ async function startServer() {
                   },
                   netEarned: {
                     $sum: {
-                      $multiply: [Number("paymentAmount"), SELLER_SHARE],
+                      $multiply: ["$paymentAmount", SELLER_SHARE],
                     },
                   },
                   platformFees: {
                     $sum: {
-                      $multiply: [Number("paymentAmount"), COMMISSION_RATE],
+                      $multiply: ["$paymentAmount", COMMISSION_RATE],
                     },
                   },
+                },
+              },
+              {
+                $project: {
+                  _id: 0,
+                  grossSales: { $round: ["$grossSales", 2] },
+                  netEarned: { $round: ["$netEarned", 2] },
+                  platformFees: { $round: ["$platformFees", 2] },
                 },
               },
             ])
             .toArray();
 
-          // console.log("EarnedResult", earnedResult);
-
-          // Fallback if the seller has no sales yet
           const salesStats =
             earnedResult.length > 0
               ? earnedResult[0]
@@ -705,21 +709,25 @@ async function startServer() {
             }
           });
 
-          // 3. Calculate Available Balance
-          const availableBalance =
-            salesStats.netEarned - completedWithdrawals - pendingWithdrawals;
+          // 3. Calculate Available Balance safely rounded to 2 decimal places
+          const availableBalance = Number(
+            (
+              salesStats.netEarned -
+              completedWithdrawals -
+              pendingWithdrawals
+            ).toFixed(2),
+          );
 
           res.send({
             grossSales: salesStats.grossSales,
             platformFees: salesStats.platformFees,
-            totalEarned: salesStats.netEarned, // This is their actual 90% cut
+            totalEarned: salesStats.netEarned,
             availableBalance,
             pendingWithdrawals,
             completedWithdrawals,
           });
         } catch (err) {
           console.error("Error fetching wallet stats:", err);
-
           res.status(500).send({
             error: "Failed to fetch wallet stats",
           });
@@ -763,7 +771,6 @@ async function startServer() {
         const COMMISSION_RATE = 0.1;
         const SELLER_SHARE = 0.9;
 
-        // 1: Aggregate ALL transactions across the entire platform
         const statsResult = await paymentsCollection
           .aggregate([
             { $match: { paymentStatus: "Paid" } },
@@ -773,12 +780,24 @@ async function startServer() {
                 totalGrossVolume: { $sum: "$paymentAmount" },
                 platformRevenue: {
                   $sum: {
-                    $multiply: [Number("$paymentAmount"), COMMISSION_RATE],
+                    $multiply: ["$paymentAmount", COMMISSION_RATE],
                   },
-                }, // Platform's 10%
+                },
                 totalSellerLiabilities: {
-                  $sum: { $multiply: [Number("$paymentAmount"), SELLER_SHARE] },
-                }, // Sellers' 90%
+                  $sum: {
+                    $multiply: ["$paymentAmount", SELLER_SHARE],
+                  },
+                },
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                totalGrossVolume: { $round: ["$totalGrossVolume", 2] },
+                platformRevenue: { $round: ["$platformRevenue", 2] },
+                totalSellerLiabilities: {
+                  $round: ["$totalSellerLiabilities", 2],
+                },
               },
             },
           ])
@@ -875,6 +894,90 @@ async function startServer() {
       },
     );
 
+    // GET: 6-Month Revenue Chart Data
+    app.get(
+      "/api/admin/revenue-chart",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const COMMISSION_RATE = 0.1;
+
+          // 1. Anchor to the 1st of the month BEFORE shifting months to prevent 31st-day rollovers
+          const startDate = new Date();
+          startDate.setDate(1);
+          startDate.setHours(0, 0, 0, 0);
+          startDate.setMonth(startDate.getMonth() - 5); // Current month + 5 previous = 6 total
+
+          // 2. MongoDB Aggregation Pipeline
+          const dbResults = await paymentsCollection
+            .aggregate([
+              { $match: { paymentStatus: "Paid" } },
+              {
+                // Convert ISO string paymentDate (or createdAt fallback) to a real BSON Date
+                $addFields: {
+                  parsedDate: {
+                    $toDate: { $ifNull: ["$paymentDate", "$createdAt"] },
+                  },
+                },
+              },
+              {
+                $match: {
+                  parsedDate: { $gte: startDate },
+                },
+              },
+              {
+                $group: {
+                  _id: {
+                    year: { $year: "$parsedDate" },
+                    month: { $month: "$parsedDate" },
+                  },
+                  revenue: {
+                    $sum: {
+                      $multiply: ["$paymentAmount", COMMISSION_RATE],
+                    },
+                  },
+                },
+              },
+              {
+                $project: {
+                  _id: 1,
+                  revenue: { $round: ["$revenue", 2] },
+                },
+              },
+              { $sort: { "_id.year": 1, "_id.month": 1 } },
+            ])
+            .toArray();
+
+          // 3. Build a guaranteed 6-month array (filling 0 for missing months)
+          const chartData = [];
+          for (let i = 5; i >= 0; i--) {
+            const d = new Date();
+            d.setDate(1);
+            d.setMonth(d.getMonth() - i);
+
+            const year = d.getFullYear();
+            const monthNum = d.getMonth() + 1;
+            const monthName = d.toLocaleDateString("en-US", { month: "short" });
+
+            const match = dbResults.find(
+              (dbItem) =>
+                dbItem._id.year === year && dbItem._id.month === monthNum,
+            );
+
+            chartData.push({
+              name: monthName,
+              revenue: match ? match.revenue : 0,
+            });
+          }
+
+          res.send(chartData);
+        } catch (err) {
+          console.error("Error fetching chart data:", err);
+          res.status(500).send({ error: "Failed to fetch chart data" });
+        }
+      },
+    );
     // await client.db("admin").command({ ping: 1 });
     console.log("🍃 Successfully connected to MongoDB!");
 
