@@ -1028,7 +1028,96 @@ async function startServer() {
       },
     );
 
-    
+    // GET: Admin Overview (Statuses & 6-Month Chart)
+    app.get(
+      "/api/admin/overview",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          // 1. Calculate the exact start date (6 months ago, 1st day of the month)
+          const startDate = new Date();
+          startDate.setMonth(startDate.getMonth() - 5);
+          startDate.setDate(1);
+          startDate.setHours(0, 0, 0, 0);
+
+          // 2. Perform a multi-faceted aggregation
+          const [dbResult] = await ordersCollection
+            .aggregate([
+              {
+                $facet: {
+                  // Facet 1: Count ALL orders by their current orderStatus
+                  statusCounts: [
+                    { $group: { _id: "$orderStatus", count: { $sum: 1 } } },
+                  ],
+                  // Facet 2: Count orders in the last 6 months grouped by month
+                  chartData: [
+                    { $match: { createdAt: { $gte: startDate } } },
+                    {
+                      $group: {
+                        _id: {
+                          year: { $year: "$createdAt" },
+                          month: { $month: "$createdAt" },
+                        },
+                        orders: { $sum: 1 },
+                      },
+                    },
+                    { $sort: { "_id.year": 1, "_id.month": 1 } },
+                  ],
+                },
+              },
+            ])
+            .toArray();
+
+          // console.log("dbResult facet", dbResult);
+
+          // 3. Format Status Counts (Initialize with 0s)
+          const formattedStatuses = {
+            pending: 0,
+            processing: 0,
+            shipped: 0,
+            delivered: 0,
+            cancelled: 0,
+          };
+
+          dbResult.statusCounts.forEach((status) => {
+            // Ensure we match the lowercase string from your DB (e.g., 'delivered')
+            const key = status._id ? status._id.toLowerCase() : "pending";
+            if (formattedStatuses[key] !== undefined) {
+              formattedStatuses[key] = status.count;
+            }
+          });
+
+          // 4. Format Chart Data (Ensure all 6 months exist, fill 0 if missing)
+          const formattedChart = [];
+          for (let i = 5; i >= 0; i--) {
+            const d = new Date();
+            d.setMonth(d.getMonth() - i);
+            const year = d.getFullYear();
+            const monthNum = d.getMonth() + 1; // JS is 0-indexed, Mongo is 1-indexed
+            const monthName = d.toLocaleDateString("en-US", { month: "short" }); // e.g., "Nov"
+
+            const match = dbResult.chartData.find(
+              (m) => m._id.year === year && m._id.month === monthNum,
+            );
+
+            formattedChart.push({
+              name: monthName,
+              orders: match ? match.orders : 0,
+            });
+          }
+
+          res.send({
+            statuses: formattedStatuses,
+            chartData: formattedChart,
+          });
+        } catch (err) {
+          console.error("Error fetching admin overview:", err);
+          res.status(500).send({ error: "Failed to fetch admin overview" });
+        }
+      },
+    );
+
     // await client.db("admin").command({ ping: 1 });
     console.log("🍃 Successfully connected to MongoDB!");
 
