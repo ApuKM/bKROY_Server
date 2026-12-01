@@ -85,6 +85,81 @@ async function startServer() {
       next();
     };
 
+    //Categories api
+    app.get("/api/categories", async (req, res) => {
+      try {
+        const categories = await productsCollection
+          .aggregate([
+            // Optional: Only fetch categories that have at least one available product
+            { $match: { status: "available" } },
+            { $group: { _id: "$category", count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } }, // Sort by most popular category first, Alphabetically
+            { $project: { _id: 0, name: "$_id", count: 1 } },
+          ])
+          .toArray();
+
+        res.send(categories);
+      } catch (err) {
+        console.error("Error fetching categories:", err);
+        res.status(500).send({ error: "Failed to fetch categories" });
+      }
+    });
+
+    app.get("/api/products/category/:category", async (req, res) => {
+      try {
+        // 1. Extract the category name from the URL path
+        const categoryName = req.params.category;
+
+        // 2. Extract optional filters from the query string
+        const { page, perPage, sort } = req.query;
+
+        // 3. Build the query - match category AND ensure it's available
+        const query = {
+          category: categoryName,
+          status: "available", // Good practice: hide sold/pending items from public view
+        };
+
+        // 4. Setup Sorting
+        const sortMap = {
+          latest: { createdAt: -1 },
+          price_asc: { price: 1 },
+          price_desc: { price: -1 },
+        };
+        const sortOrder = sortMap[sort] || sortMap.latest;
+
+        // 5. Setup Pagination
+        const currentPage = Math.max(1, parseInt(page) || 1);
+        const limit = Math.max(1, parseInt(perPage) || 12);
+        const skip = (currentPage - 1) * limit;
+
+        // 6. Run database queries in parallel
+        const [total, products] = await Promise.all([
+          productsCollection.countDocuments(query),
+          productsCollection
+            .find(query)
+            .sort(sortOrder)
+            .skip(skip)
+            .limit(limit)
+            .toArray(),
+        ]);
+
+        // 7. Send structured response
+        res.send({
+          category: categoryName,
+          total,
+          totalPages: Math.ceil(total / limit),
+          currentPage,
+          products,
+        });
+      } catch (err) {
+        console.error(
+          `Error fetching products for category ${req.params.categoryName}:`,
+          err,
+        );
+        res.status(500).send({ error: "Failed to fetch category products" });
+      }
+    });
+
     // Products apis
     app.get("/api/products", async (req, res) => {
       try {
@@ -127,7 +202,16 @@ async function startServer() {
 
     app.get("/api/products/featured", async (req, res) => {
       try {
-        const result = await productsCollection.find({}).limit(6).toArray();
+        const query = { status: "available" };
+
+        const result = await productsCollection
+          .find(query)
+          // Sort by isFeatured (Descending: true comes before false/null)
+          // Then sort by createdAt (Descending: newest comes first)
+          .sort({ isFeatured: -1, createdAt: -1 })
+          .limit(6)
+          .toArray();
+
         res.send(result);
       } catch (err) {
         console.error(err);
