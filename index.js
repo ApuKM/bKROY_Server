@@ -1118,6 +1118,85 @@ async function startServer() {
       },
     );
 
+    //Products management
+    // 1. GET: Fetch all products for the Admin Table
+    app.get(
+      "/api/admin/products",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const products = await productsCollection
+            .aggregate([
+              // Optional: Lookup seller info if you only store sellerId in the product
+              {
+                $lookup: {
+                  from: "usersCollection",
+                  let: { sellerId: { $toObjectId: "$sellerInfo.userId" } },
+                  pipeline: [
+                    { $match: { $expr: { $eq: ["$_id", "$$sellerId"] } } },
+                  ],
+                  as: "sellerDetails",
+                },
+              },
+              {
+                $unwind: {
+                  path: "$sellerDetails",
+                  preserveNullAndEmptyArrays: true,
+                },
+              },
+              // Sort by sold quantity to see the top performers first
+              { $sort: { soldQuantity: -1, createdAt: -1 } },
+            ])
+            .toArray();
+
+          res.send(products);
+        } catch (err) {
+          res.status(500).send({ error: "Failed to fetch products" });
+        }
+      },
+    );
+    // 2. PATCH: Toggle a product's manual 'isFeatured' status
+    app.patch(
+      "/api/admin/products/:id/feature",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const { id } = req.params;
+          const { isFeatured } = req.body;
+
+          const result = await productsCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { isFeatured } },
+          );
+
+          res.send({
+            message: `Product featured status updated to ${isFeatured}`,
+          });
+        } catch (err) {
+          res.status(500).send({ error: "Failed to feature product" });
+        }
+      },
+    );
+    // 3. DELETE: Remove a product (Moderation)
+    app.delete(
+      "/api/admin/products/:id",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const { id } = req.params;
+          const result = await productsCollection.deleteOne({
+            _id: new ObjectId(id),
+          });
+          res.send({ message: "Product deleted successfully" });
+        } catch (err) {
+          res.status(500).send({ error: "Failed to delete product" });
+        }
+      },
+    );
+
     // await client.db("admin").command({ ping: 1 });
     console.log("🍃 Successfully connected to MongoDB!");
 
