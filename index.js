@@ -1281,6 +1281,18 @@ async function startServer() {
       },
     );
 
+    //Error Handling
+    const errorHandler = (err, req, res, next) => {
+      const statusCode = err.statusCode || 500;
+
+      res.status(statusCode).json({
+        success: false,
+        message: err.message || "Internal Server Error",
+      });
+    };
+
+    app.use(errorHandler);
+
     // await client.db("admin").command({ ping: 1 });
     console.log("🍃 Successfully connected to MongoDB!");
 
